@@ -64,7 +64,8 @@ def parse_navall(text: str) -> list[SchemeNav]:
     Layout: a header line, then blocks of
         <Scheme type>(<Category>)
         <AMC name>
-        code;isin growth;isin reinvest;name;nav;date
+        code;isin growth;isin reinvest;name;plan;option;nav;date
+    (files before December 2026 had no plan and option columns; both work).
     Rows with a non-numeric NAV (for example "N.A.") are skipped.
     """
     out: list[SchemeNav] = []
@@ -73,16 +74,22 @@ def parse_navall(text: str) -> list[SchemeNav]:
         line = raw.strip()
         if not line or line.startswith("Scheme Code"):
             continue
-        parts = line.split(";")
-        if len(parts) >= 6 and parts[0].strip().isdigit():
+        parts = [p.strip() for p in line.split(";")]
+        if len(parts) >= 6 and parts[0].isdigit():
+            name = parts[3]
+            if len(parts) >= 8:  # current layout: ...;Scheme Name;Plan;Option;NAV;Date
+                plan_s, option_s, nav_s, date_s = parts[4:8]
+                name = " - ".join(x for x in (name, plan_s, option_s) if x)
+            else:                # older layout: ...;Scheme Name;NAV;Date
+                nav_s, date_s = parts[4:6]
             try:
-                nav = float(parts[4])
-                d = _parse_date(parts[5])
+                nav = float(nav_s)
+                d = _parse_date(date_s)
             except ValueError:
                 continue
-            plan, option = classify(parts[3])
+            plan, option = classify(name)
             out.append(SchemeNav(
-                code=parts[0].strip(), name=parts[3].strip(), isin=_isin(parts[1]),
+                code=parts[0], name=name, isin=_isin(parts[1]),
                 isin_reinvest=_isin(parts[2]), nav=nav, date=d, amc=amc,
                 scheme_type=scheme_type, category=category, plan=plan, option=option))
             continue

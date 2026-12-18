@@ -80,3 +80,15 @@ def test_select_universe_picks_best_spread_across_categories_and_prunes(tmp_path
     assert config.DEFAULT_BENCHMARK in tracked and len(tracked) <= 6
     assert priced == tracked                                 # everyone else's history pruned
     assert set(jobs.backfill_candidates(engine, min_points=10**9)) <= tracked
+
+
+def test_parse_navall_current_layout_with_plan_and_option_columns():
+    rows = amfi.parse_navall((FIX / "NAVAll_2026_sample.txt").read_text())
+    assert [r.code for r in rows] == ["129008", "129006", "129009", "143263", "143269"]
+    f = rows[0]
+    assert f.name == "Franklin India Banking & PSU Debt Fund - Direct Plan - Growth"
+    assert (f.plan, f.option, f.nav, f.date) == ("Direct", "Growth", 25.5212, date(2026, 12, 17))
+    assert f.category == "Debt Scheme - Banking and PSU Fund" and f.amc == "Franklin Templeton Mutual Fund"
+    assert f.isin == "INF090I01KR8" and rows[2].isin_reinvest == "INF090I01KT4"
+    assert (rows[1].plan, rows[2].option, rows[3].option) == ("Regular", "IDCW", "IDCW")
+    assert (rows[4].plan, rows[4].option, rows[4].category) == ("Direct", "Growth", "Debt Scheme - Liquid Fund")

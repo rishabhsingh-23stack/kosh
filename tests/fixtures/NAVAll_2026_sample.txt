@@ -1,0 +1,16 @@
+Scheme Code;ISIN Div Payout/ ISIN Growth;ISIN Div Reinvestment;Scheme Name;Plan;Option;Net Asset Value;Date
+ 
+Open Ended Schemes(Debt Scheme - Banking and PSU Fund)
+ 
+Franklin Templeton Mutual Fund
+ 
+129008;INF090I01KR8;-;Franklin India Banking & PSU Debt Fund;Direct Plan;Growth;25.5212;17-Dec-2026
+129006;INF090I01KO5;-;Franklin India Banking & PSU Debt Fund;Regular Plan;Growth;24.3257;17-Dec-2026
+129009;INF090I01KS6;INF090I01KT4;Franklin India Banking & PSU Debt Fund;Direct Plan;IDCW;11.5486;17-Dec-2026
+ 
+Open Ended Schemes(Debt Scheme - Liquid Fund)
+ 
+PPFAS Mutual Fund
+ 
+143263;-;INF879O01118;Parag Parikh Liquid Fund;Direct Plan;Daily Reinvestment of IDCW;1000.5405;17-Dec-2026
+143269;INF879O01068;-;Parag Parikh Liquid Fund;Direct Plan;Growth;1596.4529;17-Dec-2026
