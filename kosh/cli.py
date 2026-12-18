@@ -19,6 +19,13 @@ def main(argv: list[str] | None = None) -> None:
     h = sub.add_parser("load-history", help="load full NAV history for scheme codes")
     h.add_argument("codes", nargs="*", help="AMFI scheme codes to download")
     h.add_argument("--dir", help="load every <code>.json saved from mfapi.in in this folder")
+    e = sub.add_parser("load-exchange", help="load NSE/BSE bhavcopy and NSE index closes")
+    e.add_argument("--from", dest="start", help="first date YYYY-MM-DD (downloads from NSE and BSE)")
+    e.add_argument("--to", dest="end", help="last date YYYY-MM-DD (default: --from)")
+    e.add_argument("--nse-file", help="a saved NSE UDiFF bhavcopy CSV")
+    e.add_argument("--bse-file", help="a saved BSE UDiFF bhavcopy CSV")
+    e.add_argument("--indices-file", help="a saved NSE ind_close_all CSV")
+    e.add_argument("--no-bse", action="store_true", help="skip BSE downloads")
     c = sub.add_parser("compute", help="compute all metrics")
     c.add_argument("--rf", type=float, default=config.RISK_FREE, help="risk-free rate, decimal")
     sub.add_parser("seed", help="load the sample fund histories in tests/fixtures and compute metrics")
@@ -40,7 +47,40 @@ def main(argv: list[str] | None = None) -> None:
             _, n = jobs.load_history(engine, pl)
             print(f"{pl['meta']['scheme_code']}: {n} NAVs  {pl['meta']['scheme_name']}")
         if args.cmd == "seed":
+            from datetime import date
+            data = json.loads((folder.parent / "exchange_1y.json").read_text())
+            with engine.begin() as conn:
+                for code, item in data.items():
+                    sid = db.upsert_security(conn, engine, {"kind": item["kind"], "code": code, "name": item["name"]})
+                    db.upsert_prices(conn, engine, sid, [(date.fromisoformat(d), v) for d, v in item["prices"]])
+            print(f"loaded {len(data)} stocks and indices (1 year of NSE closes)")
             print(f"computed {jobs.compute_all(engine)} metric values")
+    elif args.cmd == "load-exchange":
+        from datetime import date, timedelta
+        import time
+        from .ingest import exchange
+        for path, fn in ((args.nse_file, lambda t: jobs.load_bhavcopy(engine, t, "NSE")),
+                         (args.bse_file, lambda t: jobs.load_bhavcopy(engine, t, "BSE")),
+                         (args.indices_file, lambda t: jobs.load_indices(engine, t))):
+            if path:
+                print(f"{path}: {fn(Path(path).read_text())} rows")
+        if args.start:
+            d, end = date.fromisoformat(args.start), date.fromisoformat(args.end or args.start)
+            client = exchange._client()
+            while d <= end:
+                if d.weekday() < 5:
+                    nse = exchange.fetch_nse_bhavcopy(d, client)
+                    if nse is None:
+                        print(f"{d}: no trading")
+                    else:
+                        msg = [f"NSE {jobs.load_bhavcopy(engine, nse, 'NSE')}"]
+                        if not args.no_bse and (bse := exchange.fetch_bse_bhavcopy(d, client)):
+                            msg.append(f"BSE {jobs.load_bhavcopy(engine, bse, 'BSE')}")
+                        if idx := exchange.fetch_nse_indices(d, client):
+                            msg.append(f"indices {jobs.load_indices(engine, idx)}")
+                        print(f"{d}: " + ", ".join(msg))
+                    time.sleep(1)  # be polite to the exchanges
+                d += timedelta(days=1)
     elif args.cmd == "compute":
         print(f"computed {jobs.compute_all(engine, rf=args.rf)} metric values")
     elif args.cmd == "serve":

@@ -53,11 +53,43 @@ def funds(category: str | None = None, plan: str | None = "Direct", option: str 
           q: str | None = None, window: str = "3y", sort: str = "sharpe", order: str = "desc",
           limit: int = Query(50, le=500), offset: int = 0):
     """Fund screener: schemes with their latest NAV and precomputed metrics."""
+    return _screen("fund", category, plan, option, q, window, sort, order, limit, offset)
+
+
+@app.get("/api/stocks")
+def stocks(q: str | None = None, window: str = "1y", sort: str = "tr_1y", order: str = "desc",
+           limit: int = Query(50, le=500), offset: int = 0):
+    """Stock screener: NSE equities (and BSE-only ones) with risk and return metrics."""
+    return _screen("stock", None, None, None, q, window, sort, order, limit, offset)
+
+
+@app.get("/api/indices")
+def indices(q: str | None = None, window: str = "1y", sort: str = "tr_1y", order: str = "desc",
+            limit: int = Query(100, le=500), offset: int = 0):
+    return _screen("index", None, None, None, q, window, sort, order, limit, offset)
+
+
+@app.get("/api/{kind}/{code}/prices")
+def prices(kind: str, code: str, years: float = 1, every: int = Query(1, ge=1, le=20)):
+    """Closing prices for a stock or index (kind = stocks | indices)."""
+    k = {"stocks": "stock", "indices": "index"}.get(kind)
+    if not k:
+        raise HTTPException(404, "kind must be stocks or indices")
+    with engine.connect() as c:
+        sid = security_id(c, code, k)
+        if sid is None:
+            raise HTTPException(404, f"no {k} {code}")
+        s = price_series(c, sid)
+    s = window_slice(s, years) if years and len(s) else s
+    return [[d.date().isoformat(), round(float(v), 4)] for d, v in s.iloc[::every].items()]
+
+
+def _screen(kind, category, plan, option, q, window, sort, order, limit, offset):
     _window(window)
     if sort not in SORTABLE and not sort.startswith("tr_"):
         raise HTTPException(400, f"cannot sort by {sort}")
     s, m, p = db.securities, db.metrics, db.prices
-    conds = [s.c.kind == "fund"]
+    conds = [s.c.kind == kind]
     if category:
         conds.append(s.c.category == category)
     if plan:
@@ -66,7 +98,7 @@ def funds(category: str | None = None, plan: str | None = "Direct", option: str 
         conds.append(s.c.option == option)
     if q:
         like = f"%{q}%"
-        conds.append(or_(s.c.name.ilike(like), s.c.amc.ilike(like)))
+        conds.append(or_(s.c.name.ilike(like), s.c.amc.ilike(like), s.c.code.ilike(like)))
     sort_m = m.alias("sort_m")
     sort_window = "pt" if sort.startswith("tr_") else window
     col = sort_m.c.value

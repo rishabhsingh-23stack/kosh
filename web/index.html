@@ -394,7 +394,12 @@ async function loadFunds(d){
   rows.forEach((r,i)=>{const m=new Map(navs[i]);let last=navs[i].length?navs[i][0][1]:null;v[r.code]=dates.map(dt=>{if(m.has(dt))last=m.get(dt);return last})});
   const pc=x=>x==null?null:+(x*100).toFixed(1);
   d.funds=rows.map(r=>({name:r.name.split(' - ')[0].trim(),amc:r.amc,category:SHORTCAT(r.category),code:+r.code,nav:r.nav,navDate:r.nav_date,r1y:pc(r.metrics.tr_1y),r3y:pc(r.metrics.tr_3y),r5y:pc(r.metrics.tr_5y),vol:pc(r.metrics.sd),mdd:pc(r.metrics.mdd),risk:RISK[SHORTCAT(r.category)]||'High'}));
-  d.nav={dates,v};d.meta.sources=(d.meta.sources||'')+' Fund data served live from the Kosh database.';
+  d.nav={dates,v};
+  const IDX={'^NSEI':'Nifty 50','^BSESN':'S&P BSE SENSEX','^NSEBANK':'Nifty Bank','^CNXIT':'Nifty IT'};
+  await Promise.all(Object.entries(d.series).map(async([k,s])=>{const kind=s.kind==='stock'?'stocks':'indices',code=s.kind==='stock'?s.short:IDX[k];
+    const r=await fetch(`/api/${kind}/${encodeURIComponent(code)}/prices?years=1`).catch(()=>null);if(r&&r.ok){const px=await r.json();if(px.length>20)s.bars=px}}));
+  d.meta.asOf=d.series['^NSEI'].bars.at(-1)[0];
+  d.meta.sources=(d.meta.sources||'')+' Fund data served live from the Kosh database.';
   return d}
 fetch('data.json').then(r=>r.json()).then(loadFunds).then(d=>{D=d;
   const h=location.hash.slice(1);if(TABS.some(t=>t[0]===h))state.tab=h;

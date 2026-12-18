@@ -8,7 +8,7 @@ from sqlalchemy import select
 from sqlalchemy.engine import Engine
 
 from . import config, db
-from .ingest import amfi
+from .ingest import amfi, exchange
 from .metrics import series_stats, trailing_returns, window_slice
 
 log = logging.getLogger("kosh.jobs")
@@ -37,6 +37,42 @@ def load_history(engine: Engine, payload: dict) -> tuple[int, int]:
     return sid, n
 
 
+def load_bhavcopy(engine: Engine, text: str, exch: str) -> int:
+    """Upsert equities and closing prices from an NSE or BSE UDiFF bhavcopy.
+
+    NSE is the primary listing. A BSE row whose ISIN is already known from NSE
+    is skipped; BSE-only companies are stored with code "BSE:<scrip code>".
+    """
+    bars = exchange.parse_udiff(text, exch)
+    n = 0
+    with engine.begin() as conn:
+        known = {}
+        if exch.upper() == "BSE":
+            known = dict(conn.execute(select(db.securities.c.isin, db.securities.c.code)
+                                      .where(db.securities.c.kind == "stock")).all())
+        for b in bars:
+            if exch.upper() == "BSE" and b.isin in known and not known[b.isin].startswith("BSE:"):
+                continue
+            code = b.symbol if exch.upper() == "NSE" else f"BSE:{b.symbol}"
+            sid = db.upsert_security(conn, engine, {
+                "kind": "stock", "code": code, "isin": b.isin, "name": b.name or b.ticker,
+                "category": None, "plan": None, "option": None})
+            db.upsert_prices(conn, engine, sid, [(b.date, b.close)])
+            n += 1
+    log.info("%s bhavcopy: %d equities", exch, n)
+    return n
+
+
+def load_indices(engine: Engine, text: str) -> int:
+    rows = exchange.parse_index_close(text)
+    with engine.begin() as conn:
+        for r in rows:
+            sid = db.upsert_security(conn, engine, {"kind": "index", "code": r.name, "name": r.name})
+            db.upsert_prices(conn, engine, sid, [(r.date, r.close)])
+    log.info("indices: %d", len(rows))
+    return len(rows)
+
+
 def price_series(conn, security_id: int) -> pd.Series:
     rows = conn.execute(
         select(db.prices.c.date, db.prices.c.value)
@@ -53,32 +89,40 @@ def security_id(conn, code: str, kind: str = "fund") -> int | None:
     ).scalar_one_or_none()
 
 
+INDEX_BENCHMARK = "Nifty 50"
+
+
 def compute_all(engine: Engine, rf: float = config.RISK_FREE, benchmark: str = config.DEFAULT_BENCHMARK) -> int:
-    """Compute windowed risk metrics and trailing returns for every fund."""
+    """Compute windowed risk metrics and trailing returns for every security.
+
+    Funds are measured against the fund benchmark (a Nifty 50 index fund until
+    licensed TRI data is loaded); stocks and indices against the Nifty 50 index.
+    """
+    out: list[dict] = []
     with engine.connect() as conn:
-        bid = security_id(conn, benchmark)
-        bench = price_series(conn, bid) if bid else None
-        ids = conn.execute(select(db.securities.c.id).where(db.securities.c.kind == "fund")).scalars().all()
-        out: list[dict] = []
-        for sid in ids:
-            s = price_series(conn, sid)
-            if len(s) < 20:
-                continue
-            asof = s.index[-1].date()
-            for label, years in config.WINDOWS.items():
-                w = window_slice(s, years)
-                if w.empty:
+        for kind, bcode, bkind in (("fund", benchmark, "fund"), ("stock", INDEX_BENCHMARK, "index"),
+                                   ("index", INDEX_BENCHMARK, "index")):
+            bid = security_id(conn, bcode, bkind)
+            bench = price_series(conn, bid) if bid else None
+            ids = conn.execute(select(db.securities.c.id).where(db.securities.c.kind == kind)).scalars().all()
+            for sid in ids:
+                s = price_series(conn, sid)
+                if len(s) < 20:
                     continue
-                b = bench if bench is not None and len(bench) else None
-                st = series_stats(w, b, rf=rf)
-                if st is None:
-                    continue
-                for k, v in st.as_dict().items():
-                    out.append({"security_id": sid, "metric": k, "window": label, "asof": asof, "value": v})
-            for label, v in trailing_returns(s).items():
-                out.append({"security_id": sid, "metric": f"tr_{label}", "window": "pt", "asof": asof, "value": v})
+                asof = s.index[-1].date()
+                for label, years in config.WINDOWS.items():
+                    w = window_slice(s, years)
+                    if w.empty:
+                        continue
+                    st = series_stats(w, bench if bench is not None and len(bench) else None, rf=rf)
+                    if st is None:
+                        continue
+                    for k, v in st.as_dict().items():
+                        out.append({"security_id": sid, "metric": k, "window": label, "asof": asof, "value": v})
+                for label, v in trailing_returns(s).items():
+                    out.append({"security_id": sid, "metric": f"tr_{label}", "window": "pt", "asof": asof, "value": v})
     with engine.begin() as conn:
         for i in range(0, len(out), 2000):
             db.upsert_metrics(conn, engine, out[i:i + 2000])
-    log.info("metrics: %d values for %d funds", len(out), len(ids))
+    log.info("metrics: %d values", len(out))
     return len(out)

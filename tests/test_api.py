@@ -59,3 +59,16 @@ def test_portfolio_blend_is_less_volatile_than_equity_alone(client):
     assert r["weights"]["122639"] == pytest.approx(0.6)
     assert r["growth"][0][1] == pytest.approx(1_000_000)
     assert r["risk"]["diversification_ratio"] > 1
+
+
+def test_stock_screener_and_prices(client):
+    r = client.get("/api/stocks", params={"window": "1y", "sort": "sharpe"}).json()
+    assert r["total"] == 10
+    top = r["rows"][0]
+    assert top["metrics"]["beta"] is not None and top["nav"] > 0
+    idx = client.get("/api/indices").json()
+    assert "Nifty 50" in {x["code"] for x in idx["rows"]}
+    nifty = next(x for x in idx["rows"] if x["code"] == "Nifty 50")
+    assert nifty["metrics"]["beta"] == pytest.approx(1)
+    px = client.get("/api/stocks/RELIANCE/prices", params={"years": 1}).json()
+    assert px[-1] == ["2026-12-17", 1244.0]

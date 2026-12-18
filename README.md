@@ -7,6 +7,9 @@ YCharts workflow on Indian data. See the product and build plan for scope.
 
 - **AMFI ingest** (`kosh/ingest/amfi.py`): parses AMFI's daily `NAVAll.txt`
   (every scheme, category, AMC, plan and option) and full NAV histories.
+- **NSE / BSE ingest** (`kosh/ingest/exchange.py`): the official daily
+  UDiFF bhavcopy files from both exchanges (NSE is the primary listing; BSE
+  adds BSE-only companies) and NSE's closing values for every index.
 - **Database** (`kosh/db.py`): securities, daily prices and computed metrics,
   stored as security x metric x date. SQLite for development, Postgres in
   production (set `KOSH_DB_URL`).
@@ -15,17 +18,20 @@ YCharts workflow on Indian data. See the product and build plan for scope.
   R squared, tracking error, up/down capture, trailing and rolling returns,
   and portfolio risk from the full covariance matrix (risk contribution per
   holding, diversification ratio). Definitions are in the module docstring.
-- **Nightly job** (`kosh/jobs.py`): computes 1y/3y/5y metrics for every fund.
+- **Nightly job** (`kosh/jobs.py`): computes 1y/3y/5y metrics for every fund,
+  stock and index (stocks and indices against Nifty 50).
 - **API** (`kosh/api.py`, FastAPI):
   - `GET /api/funds`: screener (filter by category, plan, option, search;
     sort by any metric)
   - `GET /api/funds/{code}`, `GET /api/funds/{code}/nav`
   - `GET /api/compare?codes=a,b,c`: side-by-side stats and correlation matrix
+  - `GET /api/stocks`, `GET /api/indices`: the same screener for equities and indices
+  - `GET /api/stocks/{symbol}/prices`, `GET /api/indices/{name}/prices`
   - `POST /api/portfolio`: model portfolio stats, risk decomposition and growth
     of an amount against the benchmark
 - **Web app** (`web/`): the Kosh dashboard. When served by the API, the
-  Funds tab reads live from the database; other tabs still use the
-  `web/data.json` snapshot until the stock and macro pipelines land.
+  Funds and Markets tabs read live from the database. Stock ratios (P/E,
+  ROE...) and the Economy tab still come from the `web/data.json` snapshot.
 
 ## Run it
 
@@ -41,6 +47,7 @@ With internet access, load real AMFI data instead of the sample:
 ```bash
 .venv/bin/python -m kosh.cli load-navall               # every scheme's latest NAV
 .venv/bin/python -m kosh.cli load-history 122639 120716 # full history per scheme code
+.venv/bin/python -m kosh.cli load-exchange --from 2025-12-01 --to 2026-12-17
 .venv/bin/python -m kosh.cli compute --rf 0.06
 ```
 
@@ -48,7 +55,7 @@ With internet access, load real AMFI data instead of the sample:
 
 1. Backfill history for all ~1,500 direct-growth schemes and schedule the nightly job.
 2. Category benchmarks (Nifty Midcap 150, Smallcap 250, CRISIL debt indices).
-3. NSE bhavcopy ingest for stocks and indices.
+3. Corporate actions (splits, bonuses) to adjust stock price history.
 4. Risk-profile questionnaire, saved models per firm, logins.
 5. Branded PDF proposals.
 

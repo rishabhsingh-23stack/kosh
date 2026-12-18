@@ -61,7 +61,8 @@ def window_slice(s: pd.Series, years: float) -> pd.Series:
     cut = end - pd.DateOffset(months=round(years * 12))
     before = s[s.index <= cut]
     if before.empty:
-        return s.iloc[0:0]
+        # Allow a few days' slack for holidays at the start of the history.
+        return s if (s.index[0] - cut).days <= 7 else s.iloc[0:0]
     return s[s.index >= before.index[-1]]
 
 
