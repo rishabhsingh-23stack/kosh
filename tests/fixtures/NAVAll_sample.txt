@@ -1,0 +1,15 @@
+Scheme Code;ISIN Div Payout/ ISIN Growth;ISIN Div Reinvestment;Scheme Name;Net Asset Value;Date
+
+Open Ended Schemes(Equity Scheme - Flexi Cap Fund)
+
+PPFAS Mutual Fund
+
+122639;INF879O01027;-;Parag Parikh Flexi Cap Fund - Direct Plan - Growth;95.8963;16-Dec-2026
+122640;INF879O01019;-;Parag Parikh Flexi Cap Fund - Regular Plan - Growth;88.1200;16-Dec-2026
+
+Open Ended Schemes(Other Scheme - Index Funds)
+
+UTI Mutual Fund
+
+120716;INF789F01XA0;-;UTI Nifty 50 Index Fund - Direct Plan - Growth;180.8100;16-Dec-2026
+999999;INF000000000;INF000000001;Example Fund - Direct Plan - IDCW;N.A.;16-Dec-2026
