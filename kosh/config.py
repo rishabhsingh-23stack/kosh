@@ -21,5 +21,8 @@ WINDOWS = {"1y": 1, "3y": 3, "5y": 5}
 # licensed index data is available: UTI Nifty 50 Index Fund, Direct Growth.
 DEFAULT_BENCHMARK = os.environ.get("KOSH_BENCHMARK", "120716")
 
-AMFI_NAVALL_URL = "https://www.amfiindia.com/spages/NAVAll.txt"
+AMFI_NAVALL_URL = "https://portal.amfiindia.com/spages/NAVAll.txt"
 MFAPI_URL = "https://api.mfapi.in/mf/{code}"
+
+# How many funds Kosh tracks in depth (the "universe"). See jobs.select_universe.
+UNIVERSE_SIZE = int(os.environ.get("KOSH_UNIVERSE", "333"))

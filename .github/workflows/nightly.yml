@@ -4,7 +4,8 @@
 # so no paid server or database is needed for the prototype. Each run downloads
 # it, adds the day's data, recomputes every metric and uploads it again.
 # "Run workflow" on the Actions tab starts it by hand; the first run downloads
-# the full history of every fund and takes longer.
+# the history of every Direct Growth fund, keeps the best 333 (see
+# jobs.select_universe) and takes longer.
 name: nightly data
 
 on:
@@ -16,6 +17,10 @@ on:
         description: "Also download NSE/BSE bhavcopy"
         type: boolean
         default: true
+      rebuild_universe:
+        description: "Re-pick the best 333 funds"
+        type: boolean
+        default: false
 
 permissions:
   contents: write
@@ -28,6 +33,9 @@ jobs:
   run:
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash -eo pipefail {0}
     env:
       GH_TOKEN: ${{ github.token }}
       KOSH_DB_URL: sqlite:///kosh.db
@@ -51,6 +59,7 @@ jobs:
           if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.exchanges }}" != "true" ]; then
             flags="--no-exchange"
           fi
+          if [ "${{ inputs.rebuild_universe }}" = "true" ]; then flags="$flags --rebuild-universe"; fi
           python -m kosh.cli nightly $flags | tee report.txt
 
       - name: Save the database

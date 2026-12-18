@@ -122,14 +122,14 @@ def parse_mfapi(payload: dict) -> tuple[dict, list[tuple[date, float]]]:
 
 
 def fetch_navall(client: httpx.Client | None = None) -> str:
-    c = client or httpx.Client(timeout=60)
+    c = client or httpx.Client(timeout=60, follow_redirects=True)
     r = c.get(config.AMFI_NAVALL_URL)
     r.raise_for_status()
     return r.text
 
 
 def fetch_history(code: str, client: httpx.Client | None = None) -> dict:
-    c = client or httpx.Client(timeout=60)
+    c = client or httpx.Client(timeout=60, follow_redirects=True)
     r = c.get(config.MFAPI_URL.format(code=code))
     r.raise_for_status()
     return r.json()

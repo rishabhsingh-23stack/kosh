@@ -21,13 +21,15 @@ log = logging.getLogger("kosh.jobs")
 def load_navall(engine: Engine, text: str) -> int:
     """Upsert every scheme and its latest NAV from AMFI's NAVAll.txt."""
     rows = amfi.parse_navall(text)
+    tracked = tracked_codes(engine)
     with engine.begin() as conn:
         for s in rows:
             sid = db.upsert_security(conn, engine, {
                 "kind": "fund", "code": s.code, "isin": s.isin, "isin_reinvest": s.isin_reinvest,
                 "name": s.name, "amc": s.amc, "scheme_type": s.scheme_type,
                 "category": s.category, "plan": s.plan, "option": s.option})
-            db.upsert_prices(conn, engine, sid, [(s.date, s.nav)])
+            if tracked is None or s.code in tracked:
+                db.upsert_prices(conn, engine, sid, [(s.date, s.nav)])
     log.info("NAVAll: %d schemes", len(rows))
     return len(rows)
 
@@ -39,6 +41,14 @@ def load_history(engine: Engine, payload: dict) -> tuple[int, int]:
         sid = db.upsert_security(conn, engine, row)
         n = db.upsert_prices(conn, engine, sid, pts)
     return sid, n
+
+
+def tracked_codes(engine: Engine) -> set[str] | None:
+    """Fund codes in the universe plus the benchmark, or None before a universe is chosen."""
+    with engine.connect() as conn:
+        codes = set(conn.execute(select(db.securities.c.code).join(
+            db.universe, db.universe.c.security_id == db.securities.c.id)).scalars())
+    return (codes | {config.DEFAULT_BENCHMARK}) if codes else None
 
 
 def backfill_candidates(engine: Engine, all_plans: bool = False, min_points: int = 30) -> list[str]:
@@ -55,6 +65,9 @@ def backfill_candidates(engine: Engine, all_plans: bool = False, min_points: int
                 s.c.scheme_type.like("Open Ended%")))
     if not all_plans:
         q = q.where(s.c.plan == "Direct", s.c.option == "Growth")
+    tracked = tracked_codes(engine)
+    if tracked is not None:
+        q = q.where(s.c.code.in_(tracked))
     with engine.connect() as conn:
         return sorted(conn.execute(q).scalars().all(), key=int)
 
@@ -100,6 +113,76 @@ def backfill_funds(engine: Engine, codes: Iterable[str], fetch: Callable[[str], 
     return done
 
 
+# Categories that are cash parking or wrappers rather than advisory building blocks.
+_SKIP_CATEGORIES = ("overnight", "liquid", "fund of funds", "fof", "etf")
+
+
+def select_universe(engine: Engine, n: int = config.UNIVERSE_SIZE, prune: bool = True) -> int:
+    """Choose the best `n` Direct Growth funds and keep data only for them.
+
+    "Best" means highest 3-year Sharpe ratio (risk-adjusted return), so every
+    fund chosen has at least three years of track record. Seats are shared out
+    across categories in proportion to how many eligible funds each has (at
+    least one each), so the list covers large cap, mid cap, debt, hybrid and so
+    on rather than only the hottest category. Funds not chosen keep their name
+    and category but lose their price history and metrics.
+    """
+    s, m = db.securities, db.metrics
+    with engine.connect() as conn:
+        rows = conn.execute(
+            select(s.c.id, s.c.category, m.c.value, m.c.asof)
+            .join(m, m.c.security_id == s.c.id)
+            .where(s.c.kind == "fund", s.c.plan == "Direct", s.c.option == "Growth",
+                   s.c.scheme_type.like("Open Ended%"), m.c.metric == "sharpe", m.c.window == "3y",
+                   m.c.value.is_not(None))
+        ).all()
+        bench_id = security_id(conn, config.DEFAULT_BENCHMARK)
+    if not rows:
+        log.warning("universe: no fund has 3 years of history yet")
+        return 0
+    newest = max(r.asof for r in rows)
+    rows = [r for r in rows if (newest - r.asof).days <= 10  # still publishing NAVs
+            and not any(k in (r.category or "").lower() for k in _SKIP_CATEGORIES)]
+    by_cat: dict[str, list] = {}
+    for r in rows:
+        by_cat.setdefault(r.category or "Other", []).append(r)
+    for lst in by_cat.values():
+        lst.sort(key=lambda r: r.value, reverse=True)
+    n = min(n, len(rows))
+    # Largest-remainder share of seats, minimum one per category.
+    seats = {c: 1 for c in by_cat}
+    spare = n - len(seats)
+    if spare < 0:  # more categories than seats: best category leaders win
+        leaders = sorted(by_cat, key=lambda c: by_cat[c][0].value, reverse=True)[:n]
+        seats = {c: 1 for c in leaders}
+    else:
+        total = sum(len(v) - 1 for v in by_cat.values()) or 1
+        quota = {c: spare * (len(v) - 1) / total for c, v in by_cat.items()}
+        for c in by_cat:
+            seats[c] += int(quota[c])
+        left = n - sum(seats.values())
+        for c in sorted(by_cat, key=lambda c: quota[c] - int(quota[c]), reverse=True)[:left]:
+            seats[c] += 1
+    chosen = [r for c, k in seats.items() for r in by_cat[c][:k]]
+    chosen.sort(key=lambda r: r.value, reverse=True)
+    asof = date.today()
+    with engine.begin() as conn:
+        conn.execute(db.universe.delete())
+        conn.execute(db.universe.insert(), [
+            {"security_id": r.id, "rank": i, "category": r.category, "score": r.value,
+             "basis": "sharpe_3y", "asof": asof} for i, r in enumerate(chosen, 1)])
+        if prune:
+            keep = select(db.universe.c.security_id)
+            drop = select(s.c.id).where(s.c.kind == "fund", s.c.id.not_in(keep), s.c.id != (bench_id or -1))
+            for t in (db.prices, db.metrics):
+                conn.execute(t.delete().where(t.c.security_id.in_(drop)))
+    if prune and engine.dialect.name == "sqlite":
+        with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
+            conn.exec_driver_sql("VACUUM")
+    log.info("universe: %d funds across %d categories", len(chosen), len(seats))
+    return len(chosen)
+
+
 def load_exchange_day(engine: Engine, d: date, client=None, bse: bool = True) -> list[str]:
     """Load one trading day of NSE (and BSE) bhavcopy plus NSE index closes."""
     client = client or exchange._client()
@@ -114,7 +197,8 @@ def load_exchange_day(engine: Engine, d: date, client=None, bse: bool = True) ->
     return msg
 
 
-def nightly(engine: Engine, days_back: int = 5, exchanges: bool = True) -> dict[str, object]:
+def nightly(engine: Engine, days_back: int = 5, exchanges: bool = True,
+            rebuild_universe: bool = False) -> dict[str, object]:
     """The scheduled job: today's NAVs, history for any new fund, exchange data, metrics.
 
     Each step is independent: if the exchange sites refuse the download, fund
@@ -123,6 +207,9 @@ def nightly(engine: Engine, days_back: int = 5, exchanges: bool = True) -> dict[
     report: dict[str, object] = {}
     report["navall"] = load_navall(engine, amfi.fetch_navall())
     report["backfilled"] = len(backfill_funds(engine, backfill_candidates(engine)))
+    if tracked_codes(engine) is None or rebuild_universe:
+        compute_all(engine, kinds=("fund",))
+        report["universe"] = select_universe(engine)
     if exchanges:
         try:
             client = exchange._client()
@@ -193,7 +280,8 @@ def security_id(conn, code: str, kind: str = "fund") -> int | None:
 INDEX_BENCHMARK = "Nifty 50"
 
 
-def compute_all(engine: Engine, rf: float = config.RISK_FREE, benchmark: str = config.DEFAULT_BENCHMARK) -> int:
+def compute_all(engine: Engine, rf: float = config.RISK_FREE, benchmark: str = config.DEFAULT_BENCHMARK,
+                kinds: tuple[str, ...] = ("fund", "stock", "index")) -> int:
     """Compute windowed risk metrics and trailing returns for every security.
 
     Funds are measured against the fund benchmark (a Nifty 50 index fund until
@@ -203,6 +291,8 @@ def compute_all(engine: Engine, rf: float = config.RISK_FREE, benchmark: str = c
     with engine.connect() as conn:
         for kind, bcode, bkind in (("fund", benchmark, "fund"), ("stock", INDEX_BENCHMARK, "index"),
                                    ("index", INDEX_BENCHMARK, "index")):
+            if kind not in kinds:
+                continue
             bid = security_id(conn, bcode, bkind)
             bench = price_series(conn, bid) if bid else None
             ids = conn.execute(select(db.securities.c.id).where(db.securities.c.kind == kind)).scalars().all()

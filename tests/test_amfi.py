@@ -54,3 +54,29 @@ def test_backfill_loads_direct_growth_and_is_resumable(tmp_path, monkeypatch):
     assert list(done) == ["122639"] and done["122639"] > 500
     assert calls.count("120716") == 3
     assert jobs.backfill_candidates(engine) == ["120716"]   # re-run only picks up what is missing
+
+
+def test_select_universe_picks_best_spread_across_categories_and_prunes(tmp_path):
+    from sqlalchemy import func, select
+    from kosh import config, db, jobs
+    engine = db.get_engine(f"sqlite:///{tmp_path}/u.db")
+    for f in sorted((FIX / "mfapi").glob("*.json")):
+        jobs.load_history(engine, json.loads(f.read_text()))
+    with engine.begin() as conn:  # mfapi has no scheme_type for some funds; mark all open-ended
+        conn.execute(db.securities.update().values(scheme_type="Open Ended Schemes"))
+    jobs.compute_all(engine, kinds=("fund",))
+    assert jobs.tracked_codes(engine) is None
+
+    n = jobs.select_universe(engine, n=5)
+    with engine.connect() as conn:
+        u = conn.execute(select(db.universe.c.rank, db.universe.c.category, db.universe.c.score)
+                         .order_by(db.universe.c.rank)).all()
+        priced = set(conn.execute(select(db.securities.c.code).join(
+            db.prices, db.prices.c.security_id == db.securities.c.id).distinct()).scalars())
+    assert n == len(u) == 5
+    assert [r.score for r in u] == sorted((r.score for r in u), reverse=True)
+    assert len({r.category for r in u}) >= 3                 # spread, not one hot category
+    tracked = jobs.tracked_codes(engine)
+    assert config.DEFAULT_BENCHMARK in tracked and len(tracked) <= 6
+    assert priced == tracked                                 # everyone else's history pruned
+    assert set(jobs.backfill_candidates(engine, min_points=10**9)) <= tracked

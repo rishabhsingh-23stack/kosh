@@ -57,12 +57,19 @@ With internet access, load real AMFI data instead of the sample:
 
 `.github/workflows/nightly.yml` runs `kosh.cli nightly` at midnight IST,
 Tuesday to Saturday, on GitHub Actions. It loads AMFI NAVAll, downloads the full
-history of any fund it has not seen (all ~1,500+ Direct Growth funds on the first
-run), tries the NSE/BSE bhavcopy for the last few days, and recomputes every
+history of any tracked fund it has not seen, tries the NSE/BSE bhavcopy for the last few days, and recomputes every
 metric. The database is kept as `kosh.db.gz` on the `data` release of this repo,
 so the prototype needs no paid server. Start it by hand from the Actions tab
 with "Run workflow". If the exchanges refuse the download, fund data and
 metrics still update.
+
+**Tracked funds.** Kosh tracks the best 333 Direct Growth funds in depth
+(`KOSH_UNIVERSE` changes the number). The first run downloads every Direct
+Growth fund's history once, ranks them by 3-year Sharpe ratio, shares the 333
+seats across categories in proportion to their size (at least one each; liquid,
+overnight, ETFs and fund-of-funds left out), keeps those and the Nifty 50
+benchmark fund, and deletes the rest. Re-pick any time with
+`kosh.cli select-universe` or the workflow's "Re-pick the best 333 funds" box.
 
 ## Next
 

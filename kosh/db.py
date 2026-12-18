@@ -52,6 +52,18 @@ metrics = Table(
 )
 
 
+# The funds Kosh tracks in depth: chosen by `jobs.select_universe`, refreshed on demand.
+universe = Table(
+    "universe", metadata,
+    Column("security_id", Integer, ForeignKey("securities.id"), primary_key=True),
+    Column("rank", Integer, nullable=False),             # 1 = best overall
+    Column("category", String(128)),
+    Column("score", Float),                              # risk-adjusted return used to rank
+    Column("basis", String(16)),                         # e.g. sharpe_3y
+    Column("asof", Date, nullable=False),
+)
+
+
 def get_engine(url: str | None = None) -> Engine:
     engine = create_engine(url or config.DB_URL, future=True)
     metadata.create_all(engine)

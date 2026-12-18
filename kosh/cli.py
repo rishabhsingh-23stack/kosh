@@ -32,6 +32,10 @@ def main(argv: list[str] | None = None) -> None:
     b.add_argument("--limit", type=int, help="only this many funds (for a trial run)")
     n = sub.add_parser("nightly", help="the scheduled job: NAVAll, new fund history, exchange data, metrics")
     n.add_argument("--no-exchange", action="store_true", help="skip NSE/BSE downloads")
+    n.add_argument("--rebuild-universe", action="store_true", help="re-pick the tracked funds")
+    u = sub.add_parser("select-universe", help="pick the best funds to track (needs fund metrics)")
+    u.add_argument("-n", type=int, default=config.UNIVERSE_SIZE)
+    u.add_argument("--no-prune", action="store_true", help="keep data for funds not chosen")
     c = sub.add_parser("compute", help="compute all metrics")
     c.add_argument("--rf", type=float, default=config.RISK_FREE, help="risk-free rate, decimal")
     sub.add_parser("seed", help="load the sample fund histories in tests/fixtures and compute metrics")
@@ -86,8 +90,11 @@ def main(argv: list[str] | None = None) -> None:
         done = jobs.backfill_funds(engine, codes, workers=args.workers)
         print(f"loaded {len(done)} funds, {sum(done.values())} NAVs")
     elif args.cmd == "nightly":
-        for k, v in jobs.nightly(engine, exchanges=not args.no_exchange).items():
+        for k, v in jobs.nightly(engine, exchanges=not args.no_exchange,
+                                 rebuild_universe=args.rebuild_universe).items():
             print(f"{k}: {v}")
+    elif args.cmd == "select-universe":
+        print(f"tracking {jobs.select_universe(engine, n=args.n, prune=not args.no_prune)} funds")
     elif args.cmd == "compute":
         print(f"computed {jobs.compute_all(engine, rf=args.rf)} metric values")
     elif args.cmd == "serve":
