@@ -79,19 +79,29 @@ def _capture(r: np.ndarray, b: np.ndarray, mask: np.ndarray) -> float | None:
     return float(fr / br) if br != 0 else None
 
 
+def _clean(s: pd.Series) -> pd.Series:
+    """Sorted, one value per date, positive values only (AMFI history has the odd 0 NAV)."""
+    s = s.dropna()
+    s = s[s > 0].sort_index()
+    return s[~s.index.duplicated(keep="last")]
+
+
 def series_stats(values: pd.Series, bench: pd.Series | None = None, rf: float = RISK_FREE) -> Stats | None:
     """Statistics for one value series (NAV or price), optionally against a benchmark."""
-    values = values.dropna().sort_index()
+    values = _clean(values)
     if len(values) < 20:
         return None
     if bench is not None:
-        df = pd.concat({"v": values, "b": bench}, axis=1).sort_index().ffill().dropna()
-        df = df[df.index >= values.index[0]]
-        values, bench = df["v"], df["b"]
+        df = pd.concat({"v": values, "b": _clean(bench)}, axis=1).sort_index()
+        df = df[(df.index >= values.index[0]) & (df.index <= values.index[-1])].ffill().dropna()
+        if len(df) < 20:
+            bench = None
+        else:
+            values, bench = df["v"], df["b"]
     yrs = _years(values)
     if yrs <= 0:
         return None
-    r = values.pct_change().dropna().to_numpy()
+    r = values.pct_change().to_numpy()[1:]
     ret = (values.iloc[-1] / values.iloc[0]) ** (1 / yrs) - 1
     sd = r.std(ddof=1) * np.sqrt(TRADING_DAYS)
     rf_d = (1 + rf) ** (1 / TRADING_DAYS) - 1
@@ -102,7 +112,7 @@ def series_stats(values: pd.Series, bench: pd.Series | None = None, rf: float = 
                sharpe=(ret - rf) / sd if sd else np.nan,
                sortino=(ret - rf) / downside if downside else np.nan, mdd=mdd)
     if bench is not None:
-        b = bench.pct_change().dropna().to_numpy()
+        b = bench.pct_change().to_numpy()[1:]
         cov = np.cov(r, b, ddof=1)
         st.beta = cov[0, 1] / cov[1, 1] if cov[1, 1] else np.nan
         st.corr = float(np.corrcoef(r, b)[0, 1])

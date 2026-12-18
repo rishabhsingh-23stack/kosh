@@ -305,7 +305,11 @@ def compute_all(engine: Engine, rf: float = config.RISK_FREE, benchmark: str = c
                     w = window_slice(s, years)
                     if w.empty:
                         continue
-                    st = series_stats(w, bench if bench is not None and len(bench) else None, rf=rf)
+                    try:
+                        st = series_stats(w, bench if bench is not None and len(bench) else None, rf=rf)
+                    except Exception as e:  # noqa: BLE001 - one bad series must not stop the run
+                        log.warning("metrics %s %s: %s", sid, label, e)
+                        continue
                     if st is None:
                         continue
                     for k, v in st.as_dict().items():

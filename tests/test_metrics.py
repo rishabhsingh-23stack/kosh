@@ -77,3 +77,16 @@ def test_trailing_returns_annualise_from_one_year():
     tr = m.trailing_returns(s)
     assert tr["1m"] is not None and tr["10y"] is None
     assert tr["3y"] == pytest.approx(tr["1y"], rel=0.01)
+
+
+def test_series_stats_ignores_zero_navs_and_duplicate_dates():
+    import numpy as np
+    import pandas as pd
+    from kosh.metrics import series_stats
+    idx = pd.bdate_range("2023-01-02", periods=300)
+    bench = pd.Series(np.linspace(100, 130, 300), index=idx)
+    v = pd.Series(np.linspace(10, 12, 300), index=idx)
+    v.iloc[50:60] = 0.0                       # bad rows seen in real AMFI history
+    v = pd.concat([v, v.iloc[[100]]])          # a duplicated date
+    st = series_stats(v, bench)
+    assert st is not None and st.beta is not None and np.isfinite(st.sharpe)
