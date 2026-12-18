@@ -2,9 +2,13 @@
 from __future__ import annotations
 
 import logging
+import time
+from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import date, timedelta
 
 import pandas as pd
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
 
 from . import config, db
@@ -35,6 +39,103 @@ def load_history(engine: Engine, payload: dict) -> tuple[int, int]:
         sid = db.upsert_security(conn, engine, row)
         n = db.upsert_prices(conn, engine, sid, pts)
     return sid, n
+
+
+def backfill_candidates(engine: Engine, all_plans: bool = False, min_points: int = 30) -> list[str]:
+    """Open-ended fund codes that still need their NAV history downloaded.
+
+    By default only Direct Growth plans, which is what advisors compare. A fund
+    counts as done once it has more than `min_points` NAVs stored, so the job
+    can be stopped and re-run and only picks up what is missing.
+    """
+    s, p = db.securities, db.prices
+    counts = select(p.c.security_id, func.count().label("n")).group_by(p.c.security_id).subquery()
+    q = (select(s.c.code).select_from(s.outerjoin(counts, counts.c.security_id == s.c.id))
+         .where(s.c.kind == "fund", func.coalesce(counts.c.n, 0) <= min_points,
+                s.c.scheme_type.like("Open Ended%")))
+    if not all_plans:
+        q = q.where(s.c.plan == "Direct", s.c.option == "Growth")
+    with engine.connect() as conn:
+        return sorted(conn.execute(q).scalars().all(), key=int)
+
+
+def _retry(fn: Callable[[], dict], tries: int = 3, wait: float = 2.0) -> dict:
+    for i in range(tries):
+        try:
+            return fn()
+        except Exception:
+            if i == tries - 1:
+                raise
+            time.sleep(wait * (i + 1))
+    raise AssertionError("unreachable")
+
+
+def backfill_funds(engine: Engine, codes: Iterable[str], fetch: Callable[[str], dict] | None = None,
+                   workers: int = 8, progress_every: int = 100) -> dict[str, int]:
+    """Download and store the full NAV history of each scheme code.
+
+    Downloads run in parallel; database writes stay on this thread. A scheme
+    that keeps failing is logged and skipped so one bad code never stops the run.
+    """
+    fetch = fetch or amfi.fetch_history
+    codes = list(codes)
+    done: dict[str, int] = {}
+    failed: list[str] = []
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = {pool.submit(_retry, lambda c=c: fetch(c)): c for c in codes}
+        for i, fut in enumerate(as_completed(futures), 1):
+            code = futures[fut]
+            try:
+                payload = fut.result()
+                if not payload.get("data"):
+                    raise ValueError("no NAV history")
+                _, done[code] = load_history(engine, payload)
+            except Exception as e:  # noqa: BLE001 - keep going, report at the end
+                failed.append(code)
+                log.warning("%s: %s", code, e)
+            if i % progress_every == 0:
+                log.info("backfill: %d/%d", i, len(codes))
+    log.info("backfill: %d loaded, %d failed%s", len(done), len(failed),
+             f" ({', '.join(failed[:20])})" if failed else "")
+    return done
+
+
+def load_exchange_day(engine: Engine, d: date, client=None, bse: bool = True) -> list[str]:
+    """Load one trading day of NSE (and BSE) bhavcopy plus NSE index closes."""
+    client = client or exchange._client()
+    nse = exchange.fetch_nse_bhavcopy(d, client)
+    if nse is None:
+        return []
+    msg = [f"NSE {load_bhavcopy(engine, nse, 'NSE')}"]
+    if bse and (b := exchange.fetch_bse_bhavcopy(d, client)):
+        msg.append(f"BSE {load_bhavcopy(engine, b, 'BSE')}")
+    if idx := exchange.fetch_nse_indices(d, client):
+        msg.append(f"indices {load_indices(engine, idx)}")
+    return msg
+
+
+def nightly(engine: Engine, days_back: int = 5, exchanges: bool = True) -> dict[str, object]:
+    """The scheduled job: today's NAVs, history for any new fund, exchange data, metrics.
+
+    Each step is independent: if the exchange sites refuse the download, fund
+    data and metrics still update.
+    """
+    report: dict[str, object] = {}
+    report["navall"] = load_navall(engine, amfi.fetch_navall())
+    report["backfilled"] = len(backfill_funds(engine, backfill_candidates(engine)))
+    if exchanges:
+        try:
+            client = exchange._client()
+            today = date.today()
+            for k in range(days_back, -1, -1):
+                d = today - timedelta(days=k)
+                if d.weekday() < 5 and (msg := load_exchange_day(engine, d, client)):
+                    report[f"exchange {d}"] = ", ".join(msg)
+        except Exception as e:  # noqa: BLE001
+            log.warning("exchange download failed: %s", e)
+            report["exchange"] = f"failed: {e}"
+    report["metrics"] = compute_all(engine)
+    return report
 
 
 def load_bhavcopy(engine: Engine, text: str, exch: str) -> int:

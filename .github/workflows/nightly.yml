@@ -1,0 +1,73 @@
+# Runs the Kosh data job every night after AMFI publishes NAVs (~11 PM IST).
+#
+# The database lives as a compressed file on the "data" release of this repo,
+# so no paid server or database is needed for the prototype. Each run downloads
+# it, adds the day's data, recomputes every metric and uploads it again.
+# "Run workflow" on the Actions tab starts it by hand; the first run downloads
+# the full history of every fund and takes longer.
+name: nightly data
+
+on:
+  schedule:
+    - cron: "30 18 * * 1-6"   # 00:00 IST, Tue-Sat (covers Mon-Fri trading days)
+  workflow_dispatch:
+    inputs:
+      exchanges:
+        description: "Also download NSE/BSE bhavcopy"
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: nightly-data
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    env:
+      GH_TOKEN: ${{ github.token }}
+      KOSH_DB_URL: sqlite:///kosh.db
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+
+      - name: Get the current database
+        run: |
+          gh release view data >/dev/null 2>&1 || gh release create data --title "Kosh data" \
+            --notes "Nightly database snapshot (SQLite, gzip). Written by the nightly data workflow."
+          if gh release download data --pattern kosh.db.gz; then gunzip kosh.db.gz; else echo "starting fresh"; fi
+
+      - name: Update data and metrics
+        run: |
+          flags=""
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ "${{ inputs.exchanges }}" != "true" ]; then
+            flags="--no-exchange"
+          fi
+          python -m kosh.cli nightly $flags | tee report.txt
+
+      - name: Save the database
+        run: |
+          gzip -9 -k kosh.db
+          gh release upload data kosh.db.gz --clobber
+          {
+            echo "### Kosh nightly data"
+            echo '```'
+            cat report.txt
+            echo '```'
+            python - <<'PY'
+          import sqlite3
+          c = sqlite3.connect("kosh.db")
+          for kind, n in c.execute("select kind, count(*) from securities group by kind"):
+              print(f"- {kind}: {n}")
+          print(f"- prices: {c.execute('select count(*) from prices').fetchone()[0]:,}")
+          print(f"- metric values: {c.execute('select count(*) from metrics').fetchone()[0]:,}")
+          PY
+          } >> "$GITHUB_STEP_SUMMARY"

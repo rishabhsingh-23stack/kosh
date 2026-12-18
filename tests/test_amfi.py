@@ -31,3 +31,26 @@ def test_parse_mfapi_sorts_oldest_first():
     assert row["category"] == "Equity Scheme - Flexi Cap Fund"
     assert pts[0][0] < pts[-1][0]
     assert pts[-1] == (date(2026, 12, 16), 95.8963)
+
+
+def test_backfill_loads_direct_growth_and_is_resumable(tmp_path, monkeypatch):
+    from kosh import db, jobs
+    engine = db.get_engine(f"sqlite:///{tmp_path}/k.db")
+    jobs.load_navall(engine, (FIX / "NAVAll_sample.txt").read_text())
+    todo = jobs.backfill_candidates(engine)
+    assert todo == ["120716", "122639"]          # Direct Growth only; Regular 122640 left out
+    assert "122640" in jobs.backfill_candidates(engine, all_plans=True)
+
+    calls = []
+
+    def fake_fetch(code):
+        calls.append(code)
+        if code == "120716":
+            raise RuntimeError("timeout")       # keeps failing: skipped, not fatal
+        return json.loads((FIX / f"mfapi/{code}.json").read_text())
+
+    monkeypatch.setattr(jobs.time, "sleep", lambda s: None)   # no waiting between retries
+    done = jobs.backfill_funds(engine, todo, fetch=fake_fetch, workers=2)
+    assert list(done) == ["122639"] and done["122639"] > 500
+    assert calls.count("120716") == 3
+    assert jobs.backfill_candidates(engine) == ["120716"]   # re-run only picks up what is missing

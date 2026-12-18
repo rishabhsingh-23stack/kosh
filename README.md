@@ -49,11 +49,24 @@ With internet access, load real AMFI data instead of the sample:
 .venv/bin/python -m kosh.cli load-history 122639 120716 # full history per scheme code
 .venv/bin/python -m kosh.cli load-exchange --from 2025-12-01 --to 2026-12-17
 .venv/bin/python -m kosh.cli compute --rf 0.06
+.venv/bin/python -m kosh.cli backfill-funds            # full history of every Direct Growth fund (resumable)
+.venv/bin/python -m kosh.cli nightly                   # everything the nightly job does
 ```
+
+## Nightly data job
+
+`.github/workflows/nightly.yml` runs `kosh.cli nightly` at midnight IST,
+Tuesday to Saturday, on GitHub Actions. It loads AMFI NAVAll, downloads the full
+history of any fund it has not seen (all ~1,500+ Direct Growth funds on the first
+run), tries the NSE/BSE bhavcopy for the last few days, and recomputes every
+metric. The database is kept as `kosh.db.gz` on the `data` release of this repo,
+so the prototype needs no paid server. Start it by hand from the Actions tab
+with "Run workflow". If the exchanges refuse the download, fund data and
+metrics still update.
 
 ## Next
 
-1. Backfill history for all ~1,500 direct-growth schemes and schedule the nightly job.
+1. Host the app against the nightly database so it opens in a browser.
 2. Category benchmarks (Nifty Midcap 150, Smallcap 250, CRISIL debt indices).
 3. Corporate actions (splits, bonuses) to adjust stock price history.
 4. Risk-profile questionnaire, saved models per firm, logins.

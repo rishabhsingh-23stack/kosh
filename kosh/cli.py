@@ -26,6 +26,12 @@ def main(argv: list[str] | None = None) -> None:
     e.add_argument("--bse-file", help="a saved BSE UDiFF bhavcopy CSV")
     e.add_argument("--indices-file", help="a saved NSE ind_close_all CSV")
     e.add_argument("--no-bse", action="store_true", help="skip BSE downloads")
+    b = sub.add_parser("backfill-funds", help="download full NAV history for every open-ended fund")
+    b.add_argument("--all-plans", action="store_true", help="include Regular and IDCW plans")
+    b.add_argument("--workers", type=int, default=8, help="parallel downloads")
+    b.add_argument("--limit", type=int, help="only this many funds (for a trial run)")
+    n = sub.add_parser("nightly", help="the scheduled job: NAVAll, new fund history, exchange data, metrics")
+    n.add_argument("--no-exchange", action="store_true", help="skip NSE/BSE downloads")
     c = sub.add_parser("compute", help="compute all metrics")
     c.add_argument("--rf", type=float, default=config.RISK_FREE, help="risk-free rate, decimal")
     sub.add_parser("seed", help="load the sample fund histories in tests/fixtures and compute metrics")
@@ -69,18 +75,19 @@ def main(argv: list[str] | None = None) -> None:
             client = exchange._client()
             while d <= end:
                 if d.weekday() < 5:
-                    nse = exchange.fetch_nse_bhavcopy(d, client)
-                    if nse is None:
-                        print(f"{d}: no trading")
-                    else:
-                        msg = [f"NSE {jobs.load_bhavcopy(engine, nse, 'NSE')}"]
-                        if not args.no_bse and (bse := exchange.fetch_bse_bhavcopy(d, client)):
-                            msg.append(f"BSE {jobs.load_bhavcopy(engine, bse, 'BSE')}")
-                        if idx := exchange.fetch_nse_indices(d, client):
-                            msg.append(f"indices {jobs.load_indices(engine, idx)}")
-                        print(f"{d}: " + ", ".join(msg))
+                    msg = jobs.load_exchange_day(engine, d, client, bse=not args.no_bse)
+                    print(f"{d}: " + (", ".join(msg) or "no trading"))
                     time.sleep(1)  # be polite to the exchanges
                 d += timedelta(days=1)
+    elif args.cmd == "backfill-funds":
+        print(f"NAVAll: {jobs.load_navall(engine, amfi.fetch_navall())} schemes")  # names and categories
+        codes = jobs.backfill_candidates(engine, all_plans=args.all_plans)[: args.limit]
+        print(f"{len(codes)} funds need history")
+        done = jobs.backfill_funds(engine, codes, workers=args.workers)
+        print(f"loaded {len(done)} funds, {sum(done.values())} NAVs")
+    elif args.cmd == "nightly":
+        for k, v in jobs.nightly(engine, exchanges=not args.no_exchange).items():
+            print(f"{k}: {v}")
     elif args.cmd == "compute":
         print(f"computed {jobs.compute_all(engine, rf=args.rf)} metric values")
     elif args.cmd == "serve":
