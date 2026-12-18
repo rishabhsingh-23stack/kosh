@@ -17,6 +17,10 @@ on:
         description: "Also download NSE/BSE bhavcopy"
         type: boolean
         default: true
+      exchange_days:
+        description: "Past days of bhavcopy to load (370 = one-time 1-year backfill)"
+        type: string
+        default: "5"
       rebuild_universe:
         description: "Re-pick the best 333 funds"
         type: boolean
@@ -60,6 +64,7 @@ jobs:
             flags="--no-exchange"
           fi
           if [ "${{ inputs.rebuild_universe }}" = "true" ]; then flags="$flags --rebuild-universe"; fi
+          flags="$flags --exchange-days ${{ inputs.exchange_days || '5' }}"
           python -m kosh.cli nightly $flags | tee report.txt
 
       - name: Save the database

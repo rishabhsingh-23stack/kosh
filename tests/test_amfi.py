@@ -74,7 +74,9 @@ def test_select_universe_picks_best_spread_across_categories_and_prunes(tmp_path
         priced = set(conn.execute(select(db.securities.c.code).join(
             db.prices, db.prices.c.security_id == db.securities.c.id).distinct()).scalars())
     assert n == len(u) == 5
-    assert [r.score for r in u] == sorted((r.score for r in u), reverse=True)
+    for cat in {r.category for r in u}:                   # rank is 1, 2, ... by Sharpe within a category
+        rs = [r for r in u if r.category == cat]
+        assert [r.rank for r in sorted(rs, key=lambda r: -r.score)] == list(range(1, len(rs) + 1))
     assert len({r.category for r in u}) >= 3                 # spread, not one hot category
     tracked = jobs.tracked_codes(engine)
     assert config.DEFAULT_BENCHMARK in tracked and len(tracked) <= 6

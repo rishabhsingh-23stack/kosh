@@ -56,7 +56,7 @@ metrics = Table(
 universe = Table(
     "universe", metadata,
     Column("security_id", Integer, ForeignKey("securities.id"), primary_key=True),
-    Column("rank", Integer, nullable=False),             # 1 = best overall
+    Column("rank", Integer, nullable=False),             # 1 = best in its category
     Column("category", String(128)),
     Column("score", Float),                              # risk-adjusted return used to rank
     Column("basis", String(16)),                         # e.g. sharpe_3y

@@ -32,6 +32,7 @@ def main(argv: list[str] | None = None) -> None:
     b.add_argument("--limit", type=int, help="only this many funds (for a trial run)")
     n = sub.add_parser("nightly", help="the scheduled job: NAVAll, new fund history, exchange data, metrics")
     n.add_argument("--no-exchange", action="store_true", help="skip NSE/BSE downloads")
+    n.add_argument("--exchange-days", type=int, default=5, help="how many past days of bhavcopy to (re)load")
     n.add_argument("--rebuild-universe", action="store_true", help="re-pick the tracked funds")
     u = sub.add_parser("select-universe", help="pick the best funds to track (needs fund metrics)")
     u.add_argument("-n", type=int, default=config.UNIVERSE_SIZE)
@@ -90,7 +91,7 @@ def main(argv: list[str] | None = None) -> None:
         done = jobs.backfill_funds(engine, codes, workers=args.workers)
         print(f"loaded {len(done)} funds, {sum(done.values())} NAVs")
     elif args.cmd == "nightly":
-        for k, v in jobs.nightly(engine, exchanges=not args.no_exchange,
+        for k, v in jobs.nightly(engine, exchanges=not args.no_exchange, days_back=args.exchange_days,
                                  rebuild_universe=args.rebuild_universe).items():
             print(f"{k}: {v}")
     elif args.cmd == "select-universe":

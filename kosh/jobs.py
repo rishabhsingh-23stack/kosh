@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, timedelta
 
+import numpy as np
 import pandas as pd
 from sqlalchemy import func, select
 from sqlalchemy.engine import Engine
@@ -34,11 +35,17 @@ def load_navall(engine: Engine, text: str) -> int:
     return len(rows)
 
 
-def load_history(engine: Engine, payload: dict) -> tuple[int, int]:
-    """Upsert one scheme and its full NAV history from an mfapi.in payload."""
+def load_history(engine: Engine, payload: dict, keep_existing: bool = False) -> tuple[int, int]:
+    """Upsert one scheme and its full NAV history from an mfapi.in payload.
+
+    With keep_existing, a scheme already known from NAVAll keeps its NAVAll name
+    and category (mfapi still carries some pre-2018 category names).
+    """
     row, pts = amfi.parse_mfapi(payload)
     with engine.begin() as conn:
-        sid = db.upsert_security(conn, engine, row)
+        sid = security_id(conn, row["code"]) if keep_existing else None
+        if sid is None:
+            sid = db.upsert_security(conn, engine, row)
         n = db.upsert_prices(conn, engine, sid, pts)
     return sid, n
 
@@ -102,7 +109,7 @@ def backfill_funds(engine: Engine, codes: Iterable[str], fetch: Callable[[str], 
                 payload = fut.result()
                 if not payload.get("data"):
                     raise ValueError("no NAV history")
-                _, done[code] = load_history(engine, payload)
+                _, done[code] = load_history(engine, payload, keep_existing=True)
             except Exception as e:  # noqa: BLE001 - keep going, report at the end
                 failed.append(code)
                 log.warning("%s: %s", code, e)
@@ -124,13 +131,15 @@ def select_universe(engine: Engine, n: int = config.UNIVERSE_SIZE, prune: bool =
     fund chosen has at least three years of track record. Seats are shared out
     across categories in proportion to how many eligible funds each has (at
     least one each), so the list covers large cap, mid cap, debt, hybrid and so
-    on rather than only the hottest category. Funds not chosen keep their name
+    on rather than only the hottest category (square root of category size,
+    so 40 near-identical Nifty index funds do not crowd out large cap funds).
+    `rank` is the rank within the category. Funds not chosen keep their name
     and category but lose their price history and metrics.
     """
     s, m = db.securities, db.metrics
     with engine.connect() as conn:
         rows = conn.execute(
-            select(s.c.id, s.c.category, m.c.value, m.c.asof)
+            select(s.c.id, s.c.name, s.c.category, m.c.value, m.c.asof)
             .join(m, m.c.security_id == s.c.id)
             .where(s.c.kind == "fund", s.c.plan == "Direct", s.c.option == "Growth",
                    s.c.scheme_type.like("Open Ended%"), m.c.metric == "sharpe", m.c.window == "3y",
@@ -142,7 +151,8 @@ def select_universe(engine: Engine, n: int = config.UNIVERSE_SIZE, prune: bool =
         return 0
     newest = max(r.asof for r in rows)
     rows = [r for r in rows if (newest - r.asof).days <= 10  # still publishing NAVs
-            and not any(k in (r.category or "").lower() for k in _SKIP_CATEGORIES)]
+            and not any(k in (r.category or "").lower() for k in _SKIP_CATEGORIES)
+            and "segregated" not in r.name.lower()]
     by_cat: dict[str, list] = {}
     for r in rows:
         by_cat.setdefault(r.category or "Other", []).append(r)
@@ -156,21 +166,27 @@ def select_universe(engine: Engine, n: int = config.UNIVERSE_SIZE, prune: bool =
         leaders = sorted(by_cat, key=lambda c: by_cat[c][0].value, reverse=True)[:n]
         seats = {c: 1 for c in leaders}
     else:
-        total = sum(len(v) - 1 for v in by_cat.values()) or 1
-        quota = {c: spare * (len(v) - 1) / total for c, v in by_cat.items()}
+        # Square root of category size, so crowded categories (index funds,
+        # sector funds) get more seats but do not crowd out the core ones.
+        weight = {c: np.sqrt(len(v)) for c, v in by_cat.items()}
+        total = sum(weight.values())
+        quota = {c: min(len(by_cat[c]) - 1, spare * weight[c] / total) for c in by_cat}
         for c in by_cat:
             seats[c] += int(quota[c])
         left = n - sum(seats.values())
-        for c in sorted(by_cat, key=lambda c: quota[c] - int(quota[c]), reverse=True)[:left]:
-            seats[c] += 1
-    chosen = [r for c, k in seats.items() for r in by_cat[c][:k]]
-    chosen.sort(key=lambda r: r.value, reverse=True)
+        while left > 0:  # hand out the rest by largest remainder, where funds remain
+            open_ = [c for c in by_cat if seats[c] < len(by_cat[c])]
+            if not open_:
+                break
+            for c in sorted(open_, key=lambda c: spare * weight[c] / total - seats[c], reverse=True)[:left]:
+                seats[c] += 1
+                left -= 1
     asof = date.today()
+    out = [{"security_id": r.id, "rank": i, "category": c, "score": r.value, "basis": "sharpe_3y", "asof": asof}
+           for c, k in seats.items() for i, r in enumerate(by_cat[c][:k], 1)]
     with engine.begin() as conn:
         conn.execute(db.universe.delete())
-        conn.execute(db.universe.insert(), [
-            {"security_id": r.id, "rank": i, "category": r.category, "score": r.value,
-             "basis": "sharpe_3y", "asof": asof} for i, r in enumerate(chosen, 1)])
+        conn.execute(db.universe.insert(), out)
         if prune:
             keep = select(db.universe.c.security_id)
             drop = select(s.c.id).where(s.c.kind == "fund", s.c.id.not_in(keep), s.c.id != (bench_id or -1))
@@ -179,8 +195,8 @@ def select_universe(engine: Engine, n: int = config.UNIVERSE_SIZE, prune: bool =
     if prune and engine.dialect.name == "sqlite":
         with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
             conn.exec_driver_sql("VACUUM")
-    log.info("universe: %d funds across %d categories", len(chosen), len(seats))
-    return len(chosen)
+    log.info("universe: %d funds across %d categories", len(out), len(seats))
+    return len(out)
 
 
 def load_exchange_day(engine: Engine, d: date, client=None, bse: bool = True) -> list[str]:
@@ -205,6 +221,9 @@ def nightly(engine: Engine, days_back: int = 5, exchanges: bool = True,
     data and metrics still update.
     """
     report: dict[str, object] = {}
+    if rebuild_universe:
+        with engine.begin() as conn:
+            conn.execute(db.universe.delete())  # so every fund's history is fetched and ranked again
     report["navall"] = load_navall(engine, amfi.fetch_navall())
     report["backfilled"] = len(backfill_funds(engine, backfill_candidates(engine)))
     if tracked_codes(engine) is None or rebuild_universe:
@@ -216,8 +235,10 @@ def nightly(engine: Engine, days_back: int = 5, exchanges: bool = True,
             today = date.today()
             for k in range(days_back, -1, -1):
                 d = today - timedelta(days=k)
-                if d.weekday() < 5 and (msg := load_exchange_day(engine, d, client)):
-                    report[f"exchange {d}"] = ", ".join(msg)
+                if d.weekday() < 5:
+                    if msg := load_exchange_day(engine, d, client):
+                        report[f"exchange {d}"] = ", ".join(msg)
+                    time.sleep(0.5)  # be polite to the exchanges
         except Exception as e:  # noqa: BLE001
             log.warning("exchange download failed: %s", e)
             report["exchange"] = f"failed: {e}"
