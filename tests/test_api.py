@@ -28,8 +28,8 @@ def test_screener_sorts_by_sharpe(client):
 
 def test_category_filter_and_search(client):
     cats = {c["category"] for c in client.get("/api/categories").json()}
-    assert "Equity Scheme - Small Cap Fund" in cats
-    r = client.get("/api/funds", params={"category": "Equity Scheme - Small Cap Fund"}).json()
+    assert "Equity - Small Cap Fund" in cats
+    r = client.get("/api/funds", params={"category": "Equity - Small Cap Fund"}).json()
     assert r["total"] == 2
     r = client.get("/api/funds", params={"q": "parag"}).json()
     assert [x["code"] for x in r["rows"]] == ["122639"]

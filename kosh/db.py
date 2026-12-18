@@ -29,7 +29,7 @@ securities = Table(
     Column("name", String(255), nullable=False),
     Column("amc", String(128)),
     Column("scheme_type", String(64)),                   # Open Ended Schemes, ...
-    Column("category", String(128)),                     # Equity Scheme - Large Cap Fund
+    Column("category", String(128)),                     # Equity - Large Cap Fund (normalised, see amfi.normalize_category)
     Column("plan", String(16)),                          # Direct | Regular
     Column("option", String(16)),                        # Growth | IDCW
     UniqueConstraint("kind", "code", name="uq_security_kind_code"),

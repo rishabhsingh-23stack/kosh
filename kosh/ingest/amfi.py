@@ -36,6 +36,70 @@ class SchemeNav:
     option: str | None = field(default=None)
 
 
+_GROUPS = [  # (prefix regex, group) checked in order
+    (r"equity schemes?|elss", "Equity"),
+    (r"income/debt oriented schemes?|debt schemes?|income|idf", "Debt"),
+    (r"hybrid schemes?", "Hybrid"),
+    (r"solution oriented schemes?( \*\*)?|children.s fund|life cycle funds", "Solution Oriented"),
+    (r"other scheme - index funds|index funds", "Index Funds"),
+    (r"exchange traded funds \(etfs\)|other scheme(?= - (gold etf|other +etfs))", "ETF"),
+    (r"fund of funds scheme \(domestic\)|overseas fund of funds|other scheme(?= - fof)", "Fund of Funds"),
+]
+
+# Old (pre-2018) AMFI names and spelling variants -> current SEBI category names.
+_SYNONYMS = {
+    "elss": "ELSS (Tax Saver) Fund", "elss- tax saver fund": "ELSS (Tax Saver) Fund",
+    "sectoral/ thematic": "Sectoral/Thematic Fund", "thematic fund": "Sectoral/Thematic Fund",
+    "sectoral fund": "Sectoral/Thematic Fund",
+    "ultra short term fund": "Ultra Short Duration Fund", "ultra short to short term fund": "Low Duration Fund",
+    "short term fund": "Short Duration Fund", "medium term fund": "Medium Duration Fund",
+    "medium to long term fund": "Medium to Long Duration Fund", "long term fund": "Long Duration Fund",
+    "dynamic term fund": "Dynamic Bond Fund", "dynamic bond": "Dynamic Bond Fund",
+    "banking and psu debt fund": "Banking and PSU Fund", "floating interest rates fund": "Floater Fund",
+    "10-year constant maturity gilt fund": "Gilt Fund with 10 Year Constant Duration",
+    "balanced advantage fund/ dynamic asset allocation": "Balanced Advantage Fund",
+    "dynamic asset allocation or balanced advantage": "Balanced Advantage Fund",
+    "multi asset allocation": "Multi Asset Allocation Fund", "equity savings": "Equity Savings Fund",
+    "children's fund": "Children's Fund", "childrens' fund": "Children's Fund",
+    "equity funds": "Equity", "debt funds": "Debt", "hybrid fund": "Hybrid",
+    "other debt scheme": "Other Debt Fund", "other etfs": "Other ETF",
+    "fof domestic": "Domestic", "fof overseas": "Overseas",
+    "fund of funds scheme (domestic)": "Domestic", "fund of funds investing overseas": "Overseas",
+}
+
+
+def normalize_category(raw: str | None) -> str | None:
+    """One name per SEBI category, as "<Group> - <Category>".
+
+    AMFI's NAVAll mixes the current names ("Equity Scheme - Large Cap Fund")
+    with older ones ("Equity Schemes - Large Cap Fund", "Income/Debt Oriented
+    Schemes - Short Term Fund"), which would otherwise split one category in two.
+    """
+    if not raw:
+        return raw
+    text = re.sub(r"\s+", " ", raw.replace("\u2019", "'")).strip()
+    low = text.lower()
+    for pat, group in _GROUPS:
+        m = re.match(rf"({pat})(\s*-\s*|$)", low)
+        if m:
+            rest = text[m.end():].strip()
+            break
+    else:
+        return text
+    if group == "Index Funds" and not rest:
+        return "Index Funds - Equity"
+    if group == "Equity" and not rest:  # bare "ELSS"
+        rest = "elss"
+    if group == "Debt" and not rest:
+        rest = "Infrastructure Debt Fund" if low == "idf" else "Other Debt Fund"
+    if group == "Solution Oriented" and low.startswith("children"):
+        rest = "Children's Fund"
+    name = _SYNONYMS.get(rest.lower(), rest)
+    if group == "Debt" and name == "Sectoral/Thematic Fund":
+        name = "Other Debt Fund"
+    return f"{group} - {name}"
+
+
 def classify(name: str) -> tuple[str, str]:
     """Plan (Direct/Regular) and option (Growth/IDCW) from a scheme name."""
     n = name.lower()
@@ -91,7 +155,7 @@ def parse_navall(text: str) -> list[SchemeNav]:
             out.append(SchemeNav(
                 code=parts[0], name=name, isin=_isin(parts[1]),
                 isin_reinvest=_isin(parts[2]), nav=nav, date=d, amc=amc,
-                scheme_type=scheme_type, category=category, plan=plan, option=option))
+                scheme_type=scheme_type, category=normalize_category(category), plan=plan, option=option))
             continue
         m = _CATEGORY_RE.match(line)
         if m:
@@ -114,7 +178,7 @@ def parse_mfapi(payload: dict) -> tuple[dict, list[tuple[date, float]]]:
         "name": name,
         "amc": (meta.get("fund_house") or "").replace(" Mutual Fund", "") or None,
         "scheme_type": meta.get("scheme_type"),
-        "category": meta.get("scheme_category"),
+        "category": normalize_category(meta.get("scheme_category")),
         "plan": plan,
         "option": option,
     }

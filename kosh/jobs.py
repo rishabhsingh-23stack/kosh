@@ -121,7 +121,7 @@ def backfill_funds(engine: Engine, codes: Iterable[str], fetch: Callable[[str], 
 
 
 # Categories that are cash parking or wrappers rather than advisory building blocks.
-_SKIP_CATEGORIES = ("overnight", "liquid", "fund of funds", "fof", "etf")
+_SKIP_CATEGORIES = ("overnight", "liquid", "fund of funds", "etf", "fixed term", "infrastructure debt")
 
 
 def select_universe(engine: Engine, n: int = config.UNIVERSE_SIZE, prune: bool = True) -> int:

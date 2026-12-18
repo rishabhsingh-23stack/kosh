@@ -11,14 +11,14 @@ def test_parse_navall_reads_categories_amc_and_skips_na():
     rows = amfi.parse_navall((FIX / "NAVAll_sample.txt").read_text())
     assert [r.code for r in rows] == ["122639", "122640", "120716"]
     ppfas = rows[0]
-    assert ppfas.category == "Equity Scheme - Flexi Cap Fund"
+    assert ppfas.category == "Equity - Flexi Cap Fund"
     assert ppfas.scheme_type == "Open Ended Schemes"
     assert ppfas.amc == "PPFAS Mutual Fund"
     assert ppfas.isin == "INF879O01027" and ppfas.isin_reinvest is None
     assert ppfas.nav == 95.8963 and ppfas.date == date(2026, 12, 16)
     assert (ppfas.plan, ppfas.option) == ("Direct", "Growth")
     assert rows[1].plan == "Regular"
-    assert rows[2].category == "Other Scheme - Index Funds"
+    assert rows[2].category == "Index Funds - Equity"
 
 
 def test_classify_idcw():
@@ -28,7 +28,7 @@ def test_classify_idcw():
 def test_parse_mfapi_sorts_oldest_first():
     row, pts = amfi.parse_mfapi(json.loads((FIX / "mfapi/122639.json").read_text()))
     assert row["code"] == "122639" and row["amc"] == "PPFAS"
-    assert row["category"] == "Equity Scheme - Flexi Cap Fund"
+    assert row["category"] == "Equity - Flexi Cap Fund"
     assert pts[0][0] < pts[-1][0]
     assert pts[-1] == (date(2026, 12, 16), 95.8963)
 
@@ -90,7 +90,22 @@ def test_parse_navall_current_layout_with_plan_and_option_columns():
     f = rows[0]
     assert f.name == "Franklin India Banking & PSU Debt Fund - Direct Plan - Growth"
     assert (f.plan, f.option, f.nav, f.date) == ("Direct", "Growth", 25.5212, date(2026, 12, 17))
-    assert f.category == "Debt Scheme - Banking and PSU Fund" and f.amc == "Franklin Templeton Mutual Fund"
+    assert f.category == "Debt - Banking and PSU Fund" and f.amc == "Franklin Templeton Mutual Fund"
     assert f.isin == "INF090I01KR8" and rows[2].isin_reinvest == "INF090I01KT4"
     assert (rows[1].plan, rows[2].option, rows[3].option) == ("Regular", "IDCW", "IDCW")
-    assert (rows[4].plan, rows[4].option, rows[4].category) == ("Direct", "Growth", "Debt Scheme - Liquid Fund")
+    assert (rows[4].plan, rows[4].option, rows[4].category) == ("Direct", "Growth", "Debt - Liquid Fund")
+
+
+def test_normalize_category_merges_old_and_new_amfi_names():
+    n = amfi.normalize_category
+    assert n("Equity Scheme - Large Cap Fund") == n("Equity Schemes - Large Cap Fund") == "Equity - Large Cap Fund"
+    assert n("Income/Debt Oriented Schemes - Short Term Fund") == n("Debt Scheme - Short Duration Fund") \
+        == "Debt - Short Duration Fund"
+    assert n("Hybrid Schemes - Balanced Advantage Fund/ Dynamic Asset Allocation") \
+        == n("Hybrid Scheme - Dynamic Asset Allocation or Balanced Advantage") == "Hybrid - Balanced Advantage Fund"
+    assert n("ELSS") == n("Equity Schemes - ELSS- Tax Saver Fund") == "Equity - ELSS (Tax Saver) Fund"
+    assert n("Equity Schemes - Thematic Fund") == n("Equity Scheme - Sectoral/ Thematic") == "Equity - Sectoral/Thematic Fund"
+    assert n("Index Funds - Equity") == n("Index Funds - Equity Funds") == "Index Funds - Equity"
+    assert n("Solution Oriented Schemes ** - Retirement Fund") == "Solution Oriented - Retirement Fund"
+    assert n("Children\u2019s Fund - Childrens' Fund") == "Solution Oriented - Children's Fund"
+    assert n("Other Scheme - FoF Overseas") == "Fund of Funds - Overseas"
