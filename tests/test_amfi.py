@@ -109,3 +109,16 @@ def test_normalize_category_merges_old_and_new_amfi_names():
     assert n("Solution Oriented Schemes ** - Retirement Fund") == "Solution Oriented - Retirement Fund"
     assert n("Children\u2019s Fund - Childrens' Fund") == "Solution Oriented - Children's Fund"
     assert n("Other Scheme - FoF Overseas") == "Fund of Funds - Overseas"
+
+
+def test_export_site_writes_page_and_fresh_data(tmp_path):
+    from kosh import db, jobs
+    from kosh.export import export_site
+    engine = db.get_engine(f"sqlite:///{tmp_path}/e.db")
+    for f in sorted((FIX / "mfapi").glob("*.json")):
+        jobs.load_history(engine, json.loads(f.read_text()))
+    out = export_site(engine, tmp_path / "site")
+    data = json.loads((tmp_path / "site/data.json").read_text())
+    assert out["funds"] == len(data["funds"]) >= 1          # no universe yet: just the benchmark fund
+    assert (tmp_path / "site/index.html").exists()
+    assert all(len(v) == len(data["nav"]["dates"]) for v in data["nav"]["v"].values())

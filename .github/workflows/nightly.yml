@@ -1,4 +1,5 @@
-# Runs the Kosh data job every night after AMFI publishes NAVs (~11 PM IST).
+# Runs the Kosh data job every night after AMFI publishes NAVs (~11 PM IST),
+# then rebuilds the public website on GitHub Pages.
 #
 # The database lives as a compressed file on the "data" release of this repo,
 # so no paid server or database is needed for the prototype. Each run downloads
@@ -28,6 +29,8 @@ on:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
 
 concurrency:
   group: nightly-data
@@ -85,3 +88,20 @@ jobs:
           print(f"- metric values: {c.execute('select count(*) from metrics').fetchone()[0]:,}")
           PY
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build the website
+        run: python -m kosh.cli export-site --out site
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+
+  deploy:
+    needs: run
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

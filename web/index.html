@@ -157,7 +157,7 @@ const pct=v=>v==null||isNaN(v)?'—':(v>0?'+':'')+v.toFixed(2)+'%';
 const cls=v=>v>0?'up':v<0?'dn':'';
 const heatColor=v=>{const t=Math.max(-1,Math.min(1,v/3));const stops=t<0?[[232,69,44],[247,228,99]]:[[247,228,99],[79,193,198]];const u=t<0?t+1:t;const a=stops[0],b=stops[1];if(v>3.2)return'#3b4fd8';return`rgb(${a.map((x,i)=>Math.round(x+(b[i]-x)*u)).join(',')})`};
 let D,S={};
-const state=Object.assign({tab:'markets',chartSym:'^NSEI',range:'6M',compare:['^BSESN'],watch:['RELIANCE.NS','TCS.NS','HDFCBANK.NS','INFY.NS','ICICIBANK.NS','BHARTIARTL.NS','ITC.NS','LT.NS'],layout:{},hidden:{},model:null,calFilter:'all',fundSort:'sharpe',win:'3Y',rf:6,compSort:'mcap',fundCat:'All',client:0},store.get('state',{}));
+const state=Object.assign({tab:'markets',chartSym:'^NSEI',range:'6M',compare:['^BSESN'],watch:['RELIANCE.NS','TCS.NS','HDFCBANK.NS','INFY.NS','ICICIBANK.NS','BHARTIARTL.NS','ITC.NS','LT.NS'],layout:{},hidden:{},model:null,calFilter:'all',fundSort:'sharpe',win:'3Y',rf:6,compSort:'mcap',fundCat:'Equity - Flexi Cap Fund',client:0},store.get('state',{}));
 const save=()=>store.set('state',state);
 
 function calc(sym){const s=D.series[sym];if(!s)return null;const b=s.bars,n=b.length,last=b[n-1][1],prev=b[n-2][1];
@@ -248,7 +248,7 @@ function dshort(s){const d=new Date(s+'T00:00:00');return d.toLocaleDateString('
 function dlong(s){const d=new Date(s+'T00:00:00');return d.toLocaleDateString('en-IN',{day:'numeric',month:'long',year:'numeric'})}
 function calR(){const k=state.calFilter;const items=D.calendar.filter(e=>k==='all'||e.kind===k);
   return`<div class="filters seg" id="calf">${[['all','All'],['macro','Macro'],['rbi','RBI']].map(([v,l])=>`<button data-cf="${v}" aria-pressed="${v===k}">${l}</button>`).join('')}</div><ul class="list">${items.map(e=>`<li><span class="date">${dshort(e.date)}</span><span><span class="tag ${esc(e.kind)}">${esc(e.src)}</span>${esc(e.title)}</span></li>`).join('')}</ul><p class="hint">Expected dates, based on each agency's usual schedule.</p>`}
-function getModel(){if(!state.model||!state.model.items||!state.model.items.every(i=>D.funds.some(f=>f.name===i.f)))state.model={name:'Balanced growth',items:[{f:D.funds[0].name,w:30},{f:D.funds[3].name,w:25},{f:D.funds[1].name,w:15},{f:D.funds[5].name,w:15},{f:D.funds[9].name,w:15}]};return state.model}
+function getModel(){if(!state.model||!state.model.items||!state.model.items.every(i=>D.funds.some(f=>f.name===i.f))){const pick=(c,i)=>(D.funds.filter(f=>f.category===c)[0]||D.funds[i]).name;state.model={name:'Balanced growth',items:[{f:pick('Equity - Flexi Cap Fund',0),w:30},{f:pick('Equity - Large Cap Fund',1),w:25},{f:pick('Equity - Mid Cap Fund',2),w:15},{f:pick('Hybrid - Balanced Advantage Fund',3),w:15},{f:pick('Debt - Corporate Bond Fund',4),w:15}]}}return state.model}
 const memo={};
 function winIdx(){const ds=D.nav.dates,last=new Date(ds[ds.length-1]);const cut=new Date(last);cut.setFullYear(cut.getFullYear()-(state.win==='1Y'?1:3));let i=ds.findIndex(d=>new Date(d)>=cut);return Math.max(0,i)}
 function navWin(code){const i=winIdx();return D.nav.v[code].slice(i)}

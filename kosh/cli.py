@@ -37,6 +37,8 @@ def main(argv: list[str] | None = None) -> None:
     u = sub.add_parser("select-universe", help="pick the best funds to track (needs fund metrics)")
     u.add_argument("-n", type=int, default=config.UNIVERSE_SIZE)
     u.add_argument("--no-prune", action="store_true", help="keep data for funds not chosen")
+    x = sub.add_parser("export-site", help="write the static website (index.html + data.json) from the database")
+    x.add_argument("--out", default="site", help="output folder (default: %(default)s)")
     c = sub.add_parser("compute", help="compute all metrics")
     c.add_argument("--rf", type=float, default=config.RISK_FREE, help="risk-free rate, decimal")
     sub.add_parser("seed", help="load the sample fund histories in tests/fixtures and compute metrics")
@@ -96,6 +98,9 @@ def main(argv: list[str] | None = None) -> None:
             print(f"{k}: {v}")
     elif args.cmd == "select-universe":
         print(f"tracking {jobs.select_universe(engine, n=args.n, prune=not args.no_prune)} funds")
+    elif args.cmd == "export-site":
+        from .export import export_site
+        print(export_site(engine, Path(args.out)))
     elif args.cmd == "compute":
         print(f"computed {jobs.compute_all(engine, rf=args.rf)} metric values")
     elif args.cmd == "serve":
